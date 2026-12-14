@@ -17,9 +17,19 @@ extern "C" AAssetManager *android_assets_manager();
 extern "C" int pes_asset_read(AAsset *, void *, size_t);
 extern "C" int32_t pes_asset_seek(AAsset *, int32_t, int);
 static AAssetManager *asset_java(void *, void *) { return android_assets_manager(); }
-static void *pes_memcpy(void *d,const void *s,size_t n) { return memcpy(d,s,n); }
-static void *pes_memmove(void *d,const void *s,size_t n) { return memmove(d,s,n); }
-static void *pes_memset(void *d,int c,size_t n) { return memset(d,c,n); }
+// Volatile accesses prevent GCC from replacing these loops with libc calls.
+static __attribute__((noinline)) void *pes_memcpy(void *d,const void *s,size_t n) {
+    auto *out=(volatile unsigned char*)d; auto *in=(const volatile unsigned char*)s;
+    for(size_t i=0;i<n;++i) out[i]=in[i]; return d;
+}
+static __attribute__((noinline)) void *pes_memmove(void *d,const void *s,size_t n) {
+    auto *out=(volatile unsigned char*)d; auto *in=(const volatile unsigned char*)s;
+    if ((uintptr_t)d>(uintptr_t)s && (uintptr_t)d-(uintptr_t)s<n) { while(n) { --n; out[n]=in[n]; } }
+    else for(size_t i=0;i<n;++i) out[i]=in[i]; return d;
+}
+static __attribute__((noinline)) void *pes_memset(void *d,int c,size_t n) {
+    auto *out=(volatile unsigned char*)d; for(size_t i=0;i<n;++i) out[i]=(unsigned char)c; return d;
+}
 static void pure_virtual() { fprintf(stderr,"PES: pure virtual call\n"); abort(); }
 static void *new32(unsigned n) { return ::operator new(n); }
 static void delete32(void *p) { ::operator delete(p); }
