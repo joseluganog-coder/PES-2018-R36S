@@ -24,5 +24,5 @@ jobs:
           armfile=$(file build/pes2018); echo "$armfile"
       - uses: actions/upload-artifact@v4
         with:
-          name: PES2018-R35S-test
+          name: PES2018-R35S-v04-test
           path: package/
