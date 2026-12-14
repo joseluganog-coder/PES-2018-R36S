@@ -1,0 +1,11 @@
+PES 2018 R35S - prototipo experimental, derivado de Minigore2 Native ARM (EapRules).
+Nao compilado nem testado em hardware. Nao inclui APK ou OBB.
+Crie repositorio privado vazio, envie todo o conteudo (inclusive .github).
+Actions > PES2018 ARMHF experimental > Run workflow. Baixe o artifact.
+Copie ports para EASYROMS. Coloque seu APK em ports/pes2018/pes2018.apk e OBB original em ports/pes2018/obb/.
+O caminho OBB foi exposto na NativeActivity; acesso Java/arquivos ainda pode exigir implementacao adicional.
+SELECT alterna menu/partida. Menu: dpad e A fisico (SDL B) para tocar/arrastar.
+Partida: analogico esquerdo, A passe, B cruzamento, X chute, Y profundidade, R1 corrida, L1 troca, START pausa, R2+X gesto.
+Coordenadas e gesto sao estimativas, edite controls.env. Use controles classicos no jogo.
+GUIDE ou Escape solicita saida, se disponivel. Envie log.txt apos teste.
+JNI e simbolos especificos PES ainda nao implementados. Nao contorna verificacoes de licenca.
