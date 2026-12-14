@@ -18,6 +18,7 @@
 #include "crash.h"
 
 #include <signal.h>
+#include <fcntl.h>
 #include <string.h>
 #include <ucontext.h>
 #include <unistd.h>
@@ -103,6 +104,16 @@ static void on_fault(int sig, siginfo_t *si, void *ucontext)
         put_reg("cpsr", m->arm_cpsr);
     }
 
+    // Dump mappings using async-signal-safe syscalls for host and guest PC lookup.
+    int fd = open("/proc/self/maps", O_RDONLY);
+    if (fd >= 0) {
+        put("===== CRASH MAPS =====\n");
+        char buf[1024]; ssize_t n;
+        while ((n = read(fd, buf, sizeof(buf))) > 0) {
+            ssize_t ignored = write(2, buf, (size_t)n); (void)ignored;
+        }
+        close(fd);
+    }
     put("       module text at ");
     put_hex(g_text_base);
     put("\n");

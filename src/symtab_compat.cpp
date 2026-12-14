@@ -41,7 +41,13 @@ static ssize_t sensor_events(void *,void *,size_t) { return -EINVAL; }
 #define ENTRY(n,f) {n,reinterpret_cast<uintptr_t>(&f)}
 // ARM EABI guard functions use a 32-bit guard. Resolve the host implementation.
 static uintptr_t host(const char *name) { return reinterpret_cast<uintptr_t>(dlsym(RTLD_DEFAULT,name)); }
+// Resolve the real ARM RTABI entry points, not C++ aggregate-return wrappers.
 DynLibFunction symtable_compat[] = {
+ {"__aeabi_idivmod",host("__aeabi_idivmod")},
+ {"__aeabi_uidivmod",host("__aeabi_uidivmod")},
+ {"__aeabi_ldivmod",host("__aeabi_ldivmod")},
+ {"__aeabi_uldivmod",host("__aeabi_uldivmod")},
+ {"__cxa_type_match",host("__cxa_type_match")},
  ENTRY("__cxa_pure_virtual",pure_virtual),
  {"__cxa_guard_acquire",host("__cxa_guard_acquire")},
  {"__cxa_guard_release",host("__cxa_guard_release")},
@@ -55,6 +61,6 @@ DynLibFunction symtable_compat[] = {
  ENTRY("ASensorEventQueue_disableSensor",sensor_op), ENTRY("ASensor_getMinDelay",sensor_delay),
  ENTRY("ASensorEventQueue_setEventRate",sensor_rate), ENTRY("ASensorManager_destroyEventQueue",sensor_destroy),
  ENTRY("ASensorEventQueue_getEvents",sensor_events),
- // __cxa_type_match requires the guest exception ABI; deliberately unresolved.
+ // Host EHABI entry point is experimental for guest exceptions.
  {nullptr,0}
 };
