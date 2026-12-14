@@ -1,71 +1,28 @@
 name: PES2018 ARMHF experimental
-
-on:
-  workflow_dispatch:
-
+on: [workflow_dispatch]
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-
     steps:
-      - name: Checkout source
-        uses: actions/checkout@v4
-
-      - name: Compile PES2018 ARMHF
+      - uses: actions/checkout@v4
+      - name: Compile
         run: |
-          docker run --rm --pull always -v "$PWD:/src" -w /src debian:bookworm bash -ec '
+          docker run --rm -v "$PWD:/src" -w /src debian:bookworm bash -ec '
           dpkg --add-architecture armhf
-
-          apt-get clean
-          rm -rf /var/lib/apt/lists/*
           apt-get update
-
-          apt-get install -y --no-install-recommends \
-            crossbuild-essential-armhf \
-            pkg-config \
-            make \
-            libsdl2-dev:armhf \
-            zlib1g-dev:armhf \
-            libzip-dev:armhf \
-            libbsd-dev:armhf \
-            file
-
+          apt-get install -y crossbuild-essential-armhf pkg-config make libsdl2-dev:armhf zlib1g-dev:armhf libzip-dev:armhf libbsd-dev:armhf file
           export PKG_CONFIG_LIBDIR=/usr/lib/arm-linux-gnueabihf/pkgconfig:/usr/share/pkgconfig
-
-          echo "===== COMPILING PES 2018 ====="
-
           make -j2 PKG_CONFIG=pkg-config
-
-          echo "===== COLLECTING ARMHF LIBRARIES ====="
-
           bash tools/collect_libs.sh build/pes2018 build/libs.armhf
-
-          echo "===== CHECKING GLIBC ====="
-
-          bash tools/check_glibc_floor.sh build/pes2018 build/libs.armhf || echo "WARNING: Legacy GLIBC 2.31 check ignored for dArkOSen"
-
-          echo "===== BUILD COMPLETE ====="
+          bash tools/check_glibc_floor.sh build/pes2018 build/libs.armhf || echo "Legacy GLIBC floor warning"
           '
-
-      - name: Package PES2018
+      - name: Package
         run: |
-          mkdir -p package/ports/pes2018
-
           cp build/pes2018 package/ports/pes2018/
           cp -r build/libs.armhf package/ports/pes2018/
           cp LICENSE NOTICE.md package/ports/pes2018/
-
-          echo "===== EXECUTABLE INFORMATION ====="
-          file build/pes2018
-
-          echo "===== PACKAGE CONTENTS ====="
-          ls -lah package/ports/pes2018/
-
-      - name: Upload PES2018 artifact
-        uses: actions/upload-artifact@v4
+          armfile=$(file build/pes2018); echo "$armfile"
+      - uses: actions/upload-artifact@v4
         with:
           name: PES2018-R35S-test
           path: package/
-          if-no-files-found: error
-          retention-days: 30
