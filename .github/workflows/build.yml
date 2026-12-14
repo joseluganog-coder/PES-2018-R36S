@@ -1,27 +1,46 @@
 name: PES2018 ARMHF experimental
+
 on: [workflow_dispatch]
+
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - uses: actions/checkout@v4
+
       - name: Compile
         run: |
-          docker run --rm -v "$PWD:/src" -w /src debian:bullseye bash -ec '
+          docker run --rm --pull always -v "$PWD:/src" -w /src debian:bookworm bash -ec '
           dpkg --add-architecture armhf
+          apt-get clean
+          rm -rf /var/lib/apt/lists/*
           apt-get update
-          apt-get install -y crossbuild-essential-armhf pkg-config make libsdl2-dev:armhf zlib1g-dev:armhf libzip-dev:armhf libbsd-dev:armhf file
+          apt-get install -y --no-install-recommends \
+            crossbuild-essential-armhf \
+            pkg-config \
+            make \
+            libsdl2-dev:armhf \
+            zlib1g-dev:armhf \
+            libzip-dev:armhf \
+            libbsd-dev:armhf \
+            file
+
           export PKG_CONFIG_LIBDIR=/usr/lib/arm-linux-gnueabihf/pkgconfig:/usr/share/pkgconfig
+
           make -j2 PKG_CONFIG=pkg-config
+
           bash tools/collect_libs.sh build/pes2018 build/libs.armhf
           bash tools/check_glibc_floor.sh build/pes2018 build/libs.armhf
           '
+
       - name: Package
         run: |
           cp build/pes2018 package/ports/pes2018/
           cp -r build/libs.armhf package/ports/pes2018/
           cp LICENSE NOTICE.md package/ports/pes2018/
-          armfile=$(file build/pes2018); echo "$armfile"
+          file build/pes2018
+
       - uses: actions/upload-artifact@v4
         with:
           name: PES2018-R35S-test
