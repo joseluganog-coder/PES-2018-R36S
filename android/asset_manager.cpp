@@ -370,3 +370,11 @@ extern "C" int32_t pes_asset_seek(AAsset *a, int32_t offset, int whence) {
     a->pos = (size_t)pos;
     return (int32_t)pos;
 }
+
+extern "C" bool pes_asset_exists(const char *name) {
+    if (!name || !*name || !g_apk) return false;
+    const char *dir = getenv("MINIGORE_ASSET_OVERRIDE");
+    if (dir && *dir) { std::string p=std::string(dir)+"/"+name; FILE *f=fopen(p.c_str(),"rb"); if(f){fclose(f);return true;} }
+    std::string p=std::string(ASSET_PREFIX)+name;
+    return zip_name_locate(g_apk,p.c_str(),0)>=0;
+}

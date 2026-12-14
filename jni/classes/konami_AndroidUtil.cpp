@@ -30,7 +30,12 @@ static jobject expansion(JNIEnv *, jclass, jobject) {
     if (access(p.c_str(),R_OK)!=0) fprintf(stderr,"PES JNI: OBB not readable: %s\n",p.c_str());
     return path("getMainExpansionFilePath",p);
 }
+extern "C" bool pes_asset_exists(const char *);
+static jboolean exists(JNIEnv *, jclass, jobject, jstring name) {
+    return name && pes_asset_exists(((String*)name)->str) ? JNI_TRUE : JNI_FALSE;
+}
 static const ManagedMethod methods[] = {
+    ManagedMethod::RegisterStatic<&exists>(util,"isExistAssetFile","(Landroid/content/Context;Ljava/lang/String;)Z"),
     ManagedMethod::RegisterStatic<&application>(util,"getApplicationDirectory","(Landroid/content/Context;)Ljava/lang/String;"),
     ManagedMethod::RegisterStatic<&cache>(util,"getCacheDirectory","(Landroid/content/Context;)Ljava/lang/String;"),
     ManagedMethod::RegisterStatic<&externalFiles>(util,"getExternalFilesDirectory","(Landroid/content/Context;)Ljava/lang/String;"),

@@ -17,7 +17,13 @@ static jobject NativeActivity_getClassLoader(JNIEnv *env, jobject self)
     return (jobject)&g_class_loader;
 }
 
+static Class assetsClass = {"android/content/res/AssetManager","AssetManager",nullptr,nullptr,nullptr,0};
+struct AssetObject : Object { Class *_getClass() override { return &assetsClass; } };
+static AssetObject assetsObject;
+static const int assetsRegistered = ClassRegistry::register_class(assetsClass);
+static jobject getAssets(JNIEnv *, jobject) { return (jobject)&assetsObject; }
 const ManagedMethod appNativeActivityClassMethods[] = {
+    ManagedMethod::Register<&getAssets>(AppNativeActivity::clazz,"getAssets","()Landroid/content/res/AssetManager;"),
     ManagedMethod::Register<&NativeActivity_getClassLoader>(
         AppNativeActivity::clazz, "getClassLoader", "()Ljava/lang/ClassLoader;"),
     {NULL},

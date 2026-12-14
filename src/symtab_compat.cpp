@@ -17,6 +17,9 @@ extern "C" AAssetManager *android_assets_manager();
 extern "C" int pes_asset_read(AAsset *, void *, size_t);
 extern "C" int32_t pes_asset_seek(AAsset *, int32_t, int);
 static AAssetManager *asset_java(void *, void *) { return android_assets_manager(); }
+static void *pes_memcpy(void *d,const void *s,size_t n) { return memcpy(d,s,n); }
+static void *pes_memmove(void *d,const void *s,size_t n) { return memmove(d,s,n); }
+static void *pes_memset(void *d,int c,size_t n) { return memset(d,c,n); }
 static void pure_virtual() { fprintf(stderr,"PES: pure virtual call\n"); abort(); }
 static void *new32(unsigned n) { return ::operator new(n); }
 static void delete32(void *p) { ::operator delete(p); }
@@ -43,6 +46,7 @@ static ssize_t sensor_events(void *,void *,size_t) { return -EINVAL; }
 static uintptr_t host(const char *name) { return reinterpret_cast<uintptr_t>(dlsym(RTLD_DEFAULT,name)); }
 // Resolve the real ARM RTABI entry points, not C++ aggregate-return wrappers.
 DynLibFunction symtable_compat[] = {
+ ENTRY("memcpy",pes_memcpy), ENTRY("memmove",pes_memmove), ENTRY("memset",pes_memset),
  {"__aeabi_idivmod",host("__aeabi_idivmod")},
  {"__aeabi_uidivmod",host("__aeabi_uidivmod")},
  {"__aeabi_ldivmod",host("__aeabi_ldivmod")},

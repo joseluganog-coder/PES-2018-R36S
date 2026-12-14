@@ -6,6 +6,7 @@
 #include <string.h>
 #include <iterator>
 #include <algorithm>
+#include <string>
 
 #include "platform.h"
 #include "jni.h"
@@ -233,6 +234,42 @@ ABI_ATTR static jobject iface_NewObjectA(JNIEnv *env, jclass jclazz, jmethodID m
     return obj;
 }
 
+static Class meta;
+static Class reflectField;
+struct ReflectedField : Object {
+    const FieldId *field;
+    Class *_getClass() override { return &reflectField; }
+};
+static jobject className(JNIEnv *, jobject self) {
+    std::string n=((Class*)self)->classpath;
+    std::replace(n.begin(),n.end(),'/','.');
+    return (jobject)new String(n.c_str());
+}
+static jobject classString(JNIEnv *e,jobject self) {
+    std::string n="class "; n+=((Class*)self)->classpath;
+    std::replace(n.begin(),n.end(),'/','.');
+    return (jobject)new String(n.c_str());
+}
+static jobject classField(JNIEnv *,jobject self,jstring name) {
+    if(!self || !name) return nullptr;
+    auto f=((Class*)self)->fields;
+    if(f) for(;f->name;++f) if(!strcmp(f->name,((String*)name)->str)) {
+        auto r=new ReflectedField; r->field=f; return (jobject)r;
+    }
+    return nullptr;
+}
+static const ManagedMethod metaMethods[]={
+    ManagedMethod::Register<&className>(meta,"getName","()Ljava/lang/String;"),
+    ManagedMethod::Register<&classString>(meta,"toString","()Ljava/lang/String;"),
+    ManagedMethod::Register<&classField>(meta,"getField","(Ljava/lang/String;)Ljava/lang/reflect/Field;"),
+    {NULL}
+};
+static const int metaRegistered=[](){
+    meta={"java/lang/Class","Class",metaMethods,nullptr,nullptr,0};
+    reflectField={"java/lang/reflect/Field","Field",nullptr,nullptr,nullptr,0};
+    ClassRegistry::register_class(reflectField);
+    return ClassRegistry::register_class(meta);
+}();
 ABI_ATTR static jclass iface_GetObjectClass(JNIEnv *env, jobject jobj)
 {
     if (!jobj) return NULL;
@@ -240,9 +277,6 @@ ABI_ATTR static jclass iface_GetObjectClass(JNIEnv *env, jobject jobj)
     // GetObjectClass(jclass) must return java/lang/Class, not call a vtable.
     for (const Class *c : ClassRegistry::get_class_registry()) {
         if ((const void*)c == (const void*)jobj) {
-            static Class meta = {"java/lang/Class", "Class", nullptr, nullptr, nullptr, 0};
-            static const int registered = ClassRegistry::register_class(meta);
-            (void)registered;
             return (jclass)&meta;
         }
     }

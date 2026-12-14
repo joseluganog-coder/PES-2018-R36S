@@ -566,6 +566,7 @@ void so_relocate_rel(so_module *mod, const Rel *rel) {
         uintptr_t link = so_resolve_link(mod, mod->dynstr + sym->st_name);
 
         if (link) {
+          if (!strcmp(mod->dynstr + sym->st_name,"memcpy")) fprintf(stderr,"PES relocation memcpy slot=%p target=%p\n",(void*)ptr,(void*)link);
           if (type == R_ARM_ABS32 || type == R_AARCH64_ABS64)
             *ptr += link;
           else
@@ -739,7 +740,7 @@ uintptr_t so_resolve_link(so_module *mod, const char *symbol) {
   for (int i = 0; so_dynamic_libraries[i] != NULL; i++) {
     DynLibFunction *funcs = so_dynamic_libraries[i];
     for (int j = 0; funcs[j].symbol != NULL; j++) {
-      if (strcmp(symbol, funcs[j].symbol) == 0) {
+      if (strcmp(symbol, funcs[j].symbol) == 0 && funcs[j].func) {
         return funcs[j].func;
       }
     }
