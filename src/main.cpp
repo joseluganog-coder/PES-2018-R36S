@@ -246,6 +246,8 @@ static int report_unresolved_symbols(so_module *mod)
 
 int main(int argc, char **argv)
 {
+    setvbuf(stdout, NULL, _IONBF, 0);
+    setvbuf(stderr, NULL, _IONBF, 0);
     if (argc < 2) {
         fprintf(stderr,
                 "usage: %s <pes2018.apk>\n"

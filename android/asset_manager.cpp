@@ -351,3 +351,22 @@ extern "C" void AConfiguration_getCountry(AConfiguration *config, char *outCount
     outCountry[1] = config->country[1];
     outCountry[2] = 0;
 }
+
+extern "C" int pes_asset_read(AAsset *a, void *buf, size_t count) {
+    if (!a || (!buf && count)) return -1;
+    size_t n = a->size - a->pos;
+    if (n > count) n = count;
+    if (n > 2147483647u) n = 2147483647u;
+    if (n) memcpy(buf, a->data + a->pos, n);
+    a->pos += n;
+    return (int)n;
+}
+extern "C" int32_t pes_asset_seek(AAsset *a, int32_t offset, int whence) {
+    if (!a) return -1;
+    int64_t base = whence == SEEK_SET ? 0 : whence == SEEK_CUR ? (int64_t)a->pos : whence == SEEK_END ? (int64_t)a->size : -1;
+    if (base < 0) return -1;
+    int64_t pos = base + offset;
+    if (pos < 0 || pos > (int64_t)a->size || pos > INT32_MAX) return -1;
+    a->pos = (size_t)pos;
+    return (int32_t)pos;
+}

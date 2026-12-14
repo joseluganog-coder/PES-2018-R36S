@@ -401,7 +401,13 @@ __eglMustCastToProperFunctionPointerType eglGetProcAddress(const char *procname)
  */
 #include "thunk_gen.h"
 
+static EGLBoolean pes_surface_attrib(EGLDisplay dpy, EGLSurface surface, EGLint attribute, EGLint value) {
+    if (dpy != THE_DISPLAY || surface != THE_SURFACE) return fail(EGL_BAD_PARAMETER);
+    if (attribute == EGL_SWAP_BEHAVIOR && value == EGL_BUFFER_DESTROYED) return EGL_TRUE;
+    return fail(EGL_BAD_ATTRIBUTE);
+}
 DynLibFunction symtable_egl[] = {
+    THUNK_SPECIFIC("eglSurfaceAttrib", pes_surface_attrib),
     THUNK_DIRECT(eglBindAPI),
     THUNK_DIRECT(eglChooseConfig),
     THUNK_DIRECT(eglCreateContext),

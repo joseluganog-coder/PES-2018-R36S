@@ -430,7 +430,9 @@ load_module_success:
       so_relocate_all(mod);
       so_static_overrides(mod);
       so_flush_caches(mod, 1);
+      fprintf(stderr, "PES: constructors %s\n", mod->soname);
       so_initialize(mod);
+      fprintf(stderr, "PES: constructors complete %s\n", mod->soname);
       jni_resolve_native(mod);
 
       // And call the JNI_OnLoad method if present
@@ -775,6 +777,7 @@ int so_static_overrides(so_module *mod) {
 void so_initialize(so_module *mod) {
   for (int i = 0; i < mod->num_init_array; i++) {
     if (mod->init_array[i]) {
+      fprintf(stderr, "PES: init[%d] offset=%#lx\n", i, (unsigned long)((uintptr_t)mod->init_array[i] - mod->base));
       mod->init_array[i]();
     }
   }
