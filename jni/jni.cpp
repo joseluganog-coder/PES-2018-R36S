@@ -235,11 +235,18 @@ ABI_ATTR static jobject iface_NewObjectA(JNIEnv *env, jclass jclazz, jmethodID m
 
 ABI_ATTR static jclass iface_GetObjectClass(JNIEnv *env, jobject jobj)
 {
-    Object *obj = (Object*)jobj;
-    if (obj == NULL)
-        return NULL;
-
-    return (jclass)obj->_getClass();
+    if (!jobj) return NULL;
+    // Class handles are raw Class descriptors, not polymorphic Objects.
+    // GetObjectClass(jclass) must return java/lang/Class, not call a vtable.
+    for (const Class *c : ClassRegistry::get_class_registry()) {
+        if ((const void*)c == (const void*)jobj) {
+            static Class meta = {"java/lang/Class", "Class", nullptr, nullptr, nullptr, 0};
+            static const int registered = ClassRegistry::register_class(meta);
+            (void)registered;
+            return (jclass)&meta;
+        }
+    }
+    return (jclass)((Object*)jobj)->_getClass();
 }
 
 ABI_ATTR static jboolean iface_IsInstanceOf(JNIEnv *env, jobject jobj, jclass jclazz)
