@@ -5,7 +5,7 @@ cd "$(dirname "$0")/pes2018" || exit 1
 exec >log.txt 2>&1
 
 echo "================================"
-echo "PES 2018 R35S - V0.4"
+echo "PES 2018 R35S - V0.5"
 echo "================================"
 
 export PORT_32BIT=Y
