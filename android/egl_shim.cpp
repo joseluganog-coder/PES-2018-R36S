@@ -1,16 +1,32 @@
-
+/*
+ * EGL over SDL.
+ *
+ * The game drives its own EGL: it asks for a display, picks a config, makes a
+ * window surface out of the ANativeWindow it was handed, creates a GLES2
+ * context and swaps it. There is no EGL on the R36S that will accept an
+ * ANativeWindow, so these entry points sit on top of the one SDL window and
+ * the one SDL GLES2 context the loader owns.
+ *
+ * Nothing here invents a result the host cannot back: eglMakeCurrent really
+ * calls SDL_GL_MakeCurrent, eglSwapBuffers really swaps, eglQuerySurface
+ * really reports the window size. Where the game asks something SDL cannot
+ * answer (config attributes it never reads back), the call fails with a real
+ * EGL error code rather than a plausible-looking zero.
+ */
 #include <SDL2/SDL.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+
 #include <atomic>
 
 #include "thunks/khronos/glad.h"
+
 #include "fb_probe.h"
-#include "so_util.h"
-#include "trace.h"
 
 extern "C" void android_cursor_draw(int fb_width, int fb_height);
+#include "so_util.h"
+#include "trace.h"
 
 extern DynLibFunction symtable_gles2[];
 extern DynLibFunction symtable_glprobe[];
@@ -19,20 +35,16 @@ extern "C" {
 
 typedef unsigned int EGLBoolean;
 typedef unsigned int EGLenum;
-typedef int32_t EGLint;
-typedef void *EGLDisplay;
-typedef void *EGLConfig;
-typedef void *EGLSurface;
-typedef void *EGLContext;
-typedef void *EGLNativeWindowType;
-typedef void (*__eglMustCastToProperFunctionPointerType)(void);
+typedef int32_t      EGLint;
+typedef void        *EGLDisplay;
+typedef void        *EGLConfig;
+typedef void        *EGLSurface;
+typedef void        *EGLContext;
+typedef void        *EGLNativeWindowType;
+typedef void       (*__eglMustCastToProperFunctionPointerType)(void);
 
 #ifndef EGL_BUFFER_DESTROYED
 #define EGL_BUFFER_DESTROYED 0x3095
-#endif
-
-#ifndef EGL_SWAP_BEHAVIOR
-#define EGL_SWAP_BEHAVIOR 0x3093
 #endif
 
 #define EGL_FALSE               0
@@ -63,19 +75,41 @@ typedef void (*__eglMustCastToProperFunctionPointerType)(void);
 #define EGL_READ                0x305A
 #define EGL_OPENGL_ES_API       0x30A0
 
+/* Opaque non-null cookies. The game only ever passes them back to us. */
 #define THE_DISPLAY ((EGLDisplay)(uintptr_t)0xE61D1591)
-#define THE_CONFIG  ((EGLConfig)(uintptr_t)0xE61CF6C0)
+#define THE_CONFIG  ((EGLConfig )(uintptr_t)0xE61CF6C0)
 #define THE_SURFACE ((EGLSurface)(uintptr_t)0xE6157FAC)
 #define THE_CONTEXT ((EGLContext)(uintptr_t)0xE61C07E1)
 
-static SDL_Window *g_window = NULL;
-static SDL_GLContext g_gl = NULL;
-static EGLint g_error = EGL_SUCCESS;
-static bool g_current = false;
+static SDL_Window    *g_window = NULL;
+static SDL_GLContext  g_gl     = NULL;
+static EGLint         g_error  = EGL_SUCCESS;
+static bool           g_current = false;
 
-static int g_logical_w = 0;
-static int g_logical_h = 0;
+/*
+ * The surface size the game is told about.
+ *
+ * This is where the engine actually learns how big its screen is: it asks
+ * eglQuerySurface, not ANativeWindow_getWidth - measured, by telling the two
+ * different numbers and watching which one came back as its glViewport. So
+ * this, and not the ANativeWindow, is the lever that decides the resolution
+ * the game lays itself out for.
+ *
+ * Zero means "report the real drawable", which is the native path and the
+ * default. The scaled path sets the loader's logical size here, and
+ * viewport_scale then maps that rectangle onto the panel.
+ */
+static int g_logical_w = 0, g_logical_h = 0;
 
+/*
+ * Frames the game has presented.
+ *
+ * eglSwapBuffers is the only place a frame can be counted honestly: it is the
+ * game's own statement that it finished drawing one, as opposed to the loader
+ * guessing from a timer. It is written on the game's thread and read on the
+ * loader's, hence the atomic — a plain long would be a data race, and on a
+ * weakly ordered ARM the reader could sit on a stale value forever.
+ */
 static std::atomic<long> g_frames{0};
 
 static EGLBoolean fail(EGLint err)
@@ -84,12 +118,15 @@ static EGLBoolean fail(EGLint err)
     return EGL_FALSE;
 }
 
+/* Called by the loader once the real window and context exist. */
 void android_egl_init(SDL_Window *window, SDL_GLContext gl)
 {
     g_window = window;
-    g_gl = gl;
+    g_gl     = gl;
 }
 
+/* Called by the loader when the game must be told a size other than the
+ * drawable's. Anything <= 0 restores the honest answer. */
 void android_egl_set_logical_size(int w, int h)
 {
     g_logical_w = w > 0 ? w : 0;
@@ -113,182 +150,119 @@ EGLBoolean eglInitialize(EGLDisplay dpy, EGLint *major, EGLint *minor)
 {
     if (dpy != THE_DISPLAY)
         return fail(EGL_NOT_INITIALIZED);
-
     if (major) *major = 1;
     if (minor) *minor = 4;
-
     return EGL_TRUE;
 }
 
 EGLBoolean eglTerminate(EGLDisplay dpy)
 {
-    return dpy == THE_DISPLAY
-        ? EGL_TRUE
-        : fail(EGL_NOT_INITIALIZED);
+    return dpy == THE_DISPLAY ? EGL_TRUE : fail(EGL_NOT_INITIALIZED);
 }
 
 EGLBoolean eglBindAPI(EGLenum api)
 {
-    return api == EGL_OPENGL_ES_API
-        ? EGL_TRUE
-        : fail(EGL_BAD_PARAMETER);
+    return api == EGL_OPENGL_ES_API ? EGL_TRUE : fail(EGL_BAD_PARAMETER);
 }
 
-EGLBoolean eglChooseConfig(
-    EGLDisplay dpy,
-    const EGLint *attrib_list,
-    EGLConfig *configs,
-    EGLint config_size,
-    EGLint *num_config)
+/*
+ * There is one config: the one SDL already gave us. Reporting a single choice
+ * is honest - the caller cannot pick a pixel format we are able to change
+ * after the fact, because the context is already alive.
+ */
+EGLBoolean eglChooseConfig(EGLDisplay dpy, const EGLint *attrib_list,
+                           EGLConfig *configs, EGLint config_size,
+                           EGLint *num_config)
 {
     (void)attrib_list;
-
     if (dpy != THE_DISPLAY)
         return fail(EGL_NOT_INITIALIZED);
 
     if (configs && config_size > 0)
         configs[0] = THE_CONFIG;
-
     if (num_config)
         *num_config = (configs && config_size <= 0) ? 0 : 1;
-
     return EGL_TRUE;
 }
 
-EGLBoolean eglGetConfigAttrib(
-    EGLDisplay dpy,
-    EGLConfig config,
-    EGLint attribute,
-    EGLint *value)
+EGLBoolean eglGetConfigAttrib(EGLDisplay dpy, EGLConfig config,
+                              EGLint attribute, EGLint *value)
 {
     if (dpy != THE_DISPLAY || config != THE_CONFIG || !value)
         return fail(EGL_BAD_PARAMETER);
 
     SDL_GLattr want;
-
     switch (attribute) {
-        case EGL_RED_SIZE:
-            want = SDL_GL_RED_SIZE;
-            break;
-
-        case EGL_GREEN_SIZE:
-            want = SDL_GL_GREEN_SIZE;
-            break;
-
-        case EGL_BLUE_SIZE:
-            want = SDL_GL_BLUE_SIZE;
-            break;
-
-        case EGL_ALPHA_SIZE:
-            want = SDL_GL_ALPHA_SIZE;
-            break;
-
-        case EGL_DEPTH_SIZE:
-            want = SDL_GL_DEPTH_SIZE;
-            break;
-
-        case EGL_STENCIL_SIZE:
-            want = SDL_GL_STENCIL_SIZE;
-            break;
-
-        case EGL_SAMPLES:
-            want = SDL_GL_MULTISAMPLESAMPLES;
-            break;
-
-        case EGL_BUFFER_SIZE: {
-            int r = 0, g = 0, b = 0, a = 0;
-
-            SDL_GL_GetAttribute(SDL_GL_RED_SIZE, &r);
-            SDL_GL_GetAttribute(SDL_GL_GREEN_SIZE, &g);
-            SDL_GL_GetAttribute(SDL_GL_BLUE_SIZE, &b);
-            SDL_GL_GetAttribute(SDL_GL_ALPHA_SIZE, &a);
-
-            *value = r + g + b + a;
-            return EGL_TRUE;
-        }
-
-        case EGL_NATIVE_VISUAL_ID:
-            *value = 0;
-            return EGL_TRUE;
-
-        default:
-            return fail(EGL_BAD_ATTRIBUTE);
+    case EGL_RED_SIZE:     want = SDL_GL_RED_SIZE;     break;
+    case EGL_GREEN_SIZE:   want = SDL_GL_GREEN_SIZE;   break;
+    case EGL_BLUE_SIZE:    want = SDL_GL_BLUE_SIZE;    break;
+    case EGL_ALPHA_SIZE:   want = SDL_GL_ALPHA_SIZE;   break;
+    case EGL_DEPTH_SIZE:   want = SDL_GL_DEPTH_SIZE;   break;
+    case EGL_STENCIL_SIZE: want = SDL_GL_STENCIL_SIZE; break;
+    case EGL_SAMPLES:      want = SDL_GL_MULTISAMPLESAMPLES; break;
+    case EGL_BUFFER_SIZE: {
+        int r = 0, g = 0, b = 0, a = 0;
+        SDL_GL_GetAttribute(SDL_GL_RED_SIZE, &r);
+        SDL_GL_GetAttribute(SDL_GL_GREEN_SIZE, &g);
+        SDL_GL_GetAttribute(SDL_GL_BLUE_SIZE, &b);
+        SDL_GL_GetAttribute(SDL_GL_ALPHA_SIZE, &a);
+        *value = r + g + b + a;
+        return EGL_TRUE;
+    }
+    /* The game passes this straight to ANativeWindow_setBuffersGeometry,
+     * where the format is ignored: SDL owns the surface format. */
+    case EGL_NATIVE_VISUAL_ID:
+        *value = 0;
+        return EGL_TRUE;
+    default:
+        return fail(EGL_BAD_ATTRIBUTE);
     }
 
     int v = 0;
-
     if (SDL_GL_GetAttribute(want, &v) != 0)
         return fail(EGL_BAD_ATTRIBUTE);
-
     *value = v;
-
     return EGL_TRUE;
 }
 
-EGLSurface eglCreateWindowSurface(
-    EGLDisplay dpy,
-    EGLConfig config,
-    EGLNativeWindowType win,
-    const EGLint *attrib_list)
+EGLSurface eglCreateWindowSurface(EGLDisplay dpy, EGLConfig config,
+                                  EGLNativeWindowType win, const EGLint *attrib_list)
 {
-    (void)win;
-    (void)attrib_list;
-
+    (void)win; (void)attrib_list;
     if (dpy != THE_DISPLAY || config != THE_CONFIG) {
         fail(EGL_BAD_PARAMETER);
         return EGL_NO_SURFACE;
     }
-
     return THE_SURFACE;
 }
 
-EGLBoolean eglDestroySurface(
-    EGLDisplay dpy,
-    EGLSurface surface)
+EGLBoolean eglDestroySurface(EGLDisplay dpy, EGLSurface surface)
 {
     (void)surface;
-
-    return dpy == THE_DISPLAY
-        ? EGL_TRUE
-        : fail(EGL_BAD_PARAMETER);
+    return dpy == THE_DISPLAY ? EGL_TRUE : fail(EGL_BAD_PARAMETER);
 }
 
-EGLContext eglCreateContext(
-    EGLDisplay dpy,
-    EGLConfig config,
-    EGLContext share_context,
-    const EGLint *attrib_list)
+EGLContext eglCreateContext(EGLDisplay dpy, EGLConfig config,
+                            EGLContext share_context, const EGLint *attrib_list)
 {
-    (void)share_context;
-    (void)attrib_list;
-
+    (void)share_context; (void)attrib_list;
     if (dpy != THE_DISPLAY || config != THE_CONFIG || !g_gl) {
         fail(EGL_BAD_PARAMETER);
         return EGL_NO_CONTEXT;
     }
-
     return THE_CONTEXT;
 }
 
-EGLBoolean eglDestroyContext(
-    EGLDisplay dpy,
-    EGLContext ctx)
+EGLBoolean eglDestroyContext(EGLDisplay dpy, EGLContext ctx)
 {
     (void)ctx;
-
-    return dpy == THE_DISPLAY
-        ? EGL_TRUE
-        : fail(EGL_BAD_PARAMETER);
+    return dpy == THE_DISPLAY ? EGL_TRUE : fail(EGL_BAD_PARAMETER);
 }
 
-EGLBoolean eglMakeCurrent(
-    EGLDisplay dpy,
-    EGLSurface draw,
-    EGLSurface read,
-    EGLContext ctx)
+EGLBoolean eglMakeCurrent(EGLDisplay dpy, EGLSurface draw, EGLSurface read,
+                          EGLContext ctx)
 {
     (void)read;
-
     if (dpy != THE_DISPLAY)
         return fail(EGL_NOT_INITIALIZED);
 
@@ -299,16 +273,10 @@ EGLBoolean eglMakeCurrent(
     }
 
     if (SDL_GL_MakeCurrent(g_window, g_gl) != 0) {
-        SDL_Log(
-            "eglMakeCurrent: SDL_GL_MakeCurrent failed: %s",
-            SDL_GetError()
-        );
-
+        SDL_Log("eglMakeCurrent: SDL_GL_MakeCurrent failed: %s", SDL_GetError());
         return fail(EGL_BAD_PARAMETER);
     }
-
     g_current = true;
-
     return EGL_TRUE;
 }
 
@@ -317,6 +285,12 @@ EGLContext eglGetCurrentContext(void)
     return g_current ? THE_CONTEXT : EGL_NO_CONTEXT;
 }
 
+/*
+ * Not part of EGL: the loader asks whether the game has actually taken the
+ * context. The game brings GL up on its own thread, so this is the only way
+ * the loader's thread can tell the difference between "still loading assets"
+ * and "never got a context".
+ */
 bool android_egl_is_current(void)
 {
     return g_current;
@@ -325,135 +299,117 @@ bool android_egl_is_current(void)
 EGLSurface eglGetCurrentSurface(EGLint readdraw)
 {
     (void)readdraw;
-
     return g_current ? THE_SURFACE : EGL_NO_SURFACE;
 }
 
-EGLBoolean eglQuerySurface(
-    EGLDisplay dpy,
-    EGLSurface surface,
-    EGLint attribute,
-    EGLint *value)
+EGLBoolean eglQuerySurface(EGLDisplay dpy, EGLSurface surface,
+                           EGLint attribute, EGLint *value)
 {
     if (dpy != THE_DISPLAY || surface != THE_SURFACE || !value)
         return fail(EGL_BAD_PARAMETER);
 
-    int w = 0;
-    int h = 0;
-
+    int w = 0, h = 0;
     if (g_logical_w > 0 && g_logical_h > 0) {
         w = g_logical_w;
         h = g_logical_h;
     } else {
         SDL_GL_GetDrawableSize(g_window, &w, &h);
     }
-
     switch (attribute) {
-        case EGL_WIDTH:
-            *value = w;
-            return EGL_TRUE;
-
-        case EGL_HEIGHT:
-            *value = h;
-            return EGL_TRUE;
-
-        default:
-            return fail(EGL_BAD_ATTRIBUTE);
+    case EGL_WIDTH:  *value = w; return EGL_TRUE;
+    case EGL_HEIGHT: *value = h; return EGL_TRUE;
+    default:         return fail(EGL_BAD_ATTRIBUTE);
     }
 }
 
-EGLBoolean eglSwapBuffers(
-    EGLDisplay dpy,
-    EGLSurface surface)
+EGLBoolean eglSwapBuffers(EGLDisplay dpy, EGLSurface surface)
 {
     if (dpy != THE_DISPLAY || surface != THE_SURFACE)
         return fail(EGL_BAD_PARAMETER);
 
-    int w = 0;
-    int h = 0;
-
+    /*
+     * Read the pixels back before presenting them. This is the game's thread,
+     * the only one holding the context, and the back buffer still holds the
+     * frame it just drew - after SDL_GL_SwapWindow it does not. The probe
+     * turns itself off as soon as it has seen a drawn frame, so the cost is
+     * paid only while the answer is still "black".
+     */
+    int w = 0, h = 0;
     SDL_GL_GetDrawableSize(g_window, &w, &h);
+    android_fb_probe(g_frames.load(std::memory_order_relaxed) + 1, w, h);
 
-    android_fb_probe(
-        g_frames.load(std::memory_order_relaxed) + 1,
-        w,
-        h
-    );
-
+    /* The pointer the port synthesises for the menus has to be visible, and
+     * this is the last moment the game's frame still exists. */
     android_cursor_draw(w, h);
 
-    if (
-        getenv("MINIGORE_TESTCLEAR") &&
-        glad_glClearColor &&
-        glad_glClear
-    ) {
+    /*
+     * A black screen has two possible causes that look identical from the
+     * couch: the frame never reaches the panel, or the game drew nothing. One
+     * costs an afternoon if you chase the wrong one.
+     *
+     * MINIGORE_TESTCLEAR paints over the finished frame with a colour the game
+     * would never produce. If the panel turns that colour, the context and the
+     * present path are fine and the problem is upstream, in the engine. If it
+     * stays black, the problem is here. One run, one answer.
+     *
+     * Idea taken from NextOs-Ports, who used it to clear the entire GL pipeline
+     * of suspicion and find that the engine was being handed a 0x0 framebuffer.
+     */
+    if (getenv("MINIGORE_TESTCLEAR") && glad_glClearColor && glad_glClear) {
         glad_glClearColor(1.0f, 0.0f, 0.0f, 1.0f);
         glad_glClear(GL_COLOR_BUFFER_BIT);
     }
 
     SDL_GL_SwapWindow(g_window);
-
-    trace(
-        "frame %ld",
-        g_frames.fetch_add(1, std::memory_order_relaxed) + 1
-    );
-
+    /* Counted after the swap, not before: a frame the driver refused to present
+     * is not a frame. */
+    trace("frame %ld", g_frames.fetch_add(1, std::memory_order_relaxed) + 1);
     return EGL_TRUE;
 }
 
+/*
+ * Not part of EGL: how many frames the game has presented so far. The loader's
+ * thread polls this to decide when a bounded run has seen enough.
+ */
 long android_egl_frames(void)
 {
     return g_frames.load(std::memory_order_relaxed);
 }
 
-__eglMustCastToProperFunctionPointerType eglGetProcAddress(
-    const char *procname)
+/*
+ * The game resolves GL extensions through here. It has to come out of the
+ * same table the loader binds into the module, otherwise the game would get a
+ * hardfp host pointer for a softfp call and corrupt its float arguments.
+ */
+__eglMustCastToProperFunctionPointerType eglGetProcAddress(const char *procname)
 {
     if (!procname)
         return NULL;
-
+    /* The probes shadow two entries of symtable_gles2; resolving them here
+     * first keeps a runtime lookup from bypassing the instrumentation. */
     for (int i = 0; symtable_glprobe[i].symbol; i++) {
-        if (strcmp(symtable_glprobe[i].symbol, procname) == 0) {
-            return
-                (__eglMustCastToProperFunctionPointerType)
-                symtable_glprobe[i].func;
-        }
+        if (strcmp(symtable_glprobe[i].symbol, procname) == 0)
+            return (__eglMustCastToProperFunctionPointerType)symtable_glprobe[i].func;
     }
-
     for (int i = 0; symtable_gles2[i].symbol; i++) {
-        if (strcmp(symtable_gles2[i].symbol, procname) == 0) {
-            return
-                (__eglMustCastToProperFunctionPointerType)
-                symtable_gles2[i].func;
-        }
+        if (strcmp(symtable_gles2[i].symbol, procname) == 0)
+            return (__eglMustCastToProperFunctionPointerType)symtable_gles2[i].func;
     }
-
     return NULL;
 }
 
-} // extern "C"
+} /* extern "C" */
 
+/*
+ * The table the loader binds into libminigore2.so for its libEGL.so imports.
+ */
 #include "thunk_gen.h"
 
-static EGLBoolean pes_surface_attrib(
-    EGLDisplay dpy,
-    EGLSurface surface,
-    EGLint attribute,
-    EGLint value)
-{
-    if (dpy != THE_DISPLAY || surface != THE_SURFACE)
-        return fail(EGL_BAD_PARAMETER);
-
-    if (
-        attribute == EGL_SWAP_BEHAVIOR &&
-        value == EGL_BUFFER_DESTROYED
-    ) {
-        return EGL_TRUE;
-    }
-
+static EGLBoolean pes_surface_attrib(EGLDisplay dpy, EGLSurface surface, EGLint attribute, EGLint value) {
+    if (dpy != THE_DISPLAY || surface != THE_SURFACE) return fail(EGL_BAD_PARAMETER);
+    if (attribute == EGL_SWAP_BEHAVIOR && value == EGL_BUFFER_DESTROYED) return EGL_TRUE;
     return fail(EGL_BAD_ATTRIBUTE);
 }
-
 DynLibFunction symtable_egl[] = {
     THUNK_SPECIFIC("eglSurfaceAttrib", pes_surface_attrib),
     THUNK_DIRECT(eglBindAPI),

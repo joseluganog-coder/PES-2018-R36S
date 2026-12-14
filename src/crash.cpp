@@ -24,6 +24,7 @@
 
 static uintptr_t   g_text_base = 0;
 static size_t      g_text_size = 0;
+static uintptr_t g_module_base = 0;
 static const char *g_soname    = "module";
 
 static void put(const char *s)
@@ -52,7 +53,7 @@ static void put_reg(const char *name, uintptr_t v)
         put("  (");
         put(g_soname);
         put("+");
-        put_hex(v - g_text_base);
+        put_hex(v - g_module_base);
         put(")");
     }
     put("\n");
@@ -77,6 +78,8 @@ static void on_fault(int sig, siginfo_t *si, void *ucontext)
     put(signal_name(sig));
     put(" at ");
     put_hex((uintptr_t)(si ? si->si_addr : 0));
+    put(" code=");
+    put_hex((uintptr_t)(si ? si->si_code : 0));
     put("\n");
 
     if (uc) {
@@ -88,6 +91,16 @@ static void on_fault(int sig, siginfo_t *si, void *ucontext)
         put_reg("r1", m->arm_r1);
         put_reg("r2", m->arm_r2);
         put_reg("r3", m->arm_r3);
+        put_reg("r4", m->arm_r4);
+        put_reg("r5", m->arm_r5);
+        put_reg("r6", m->arm_r6);
+        put_reg("r7", m->arm_r7);
+        put_reg("r8", m->arm_r8);
+        put_reg("r9", m->arm_r9);
+        put_reg("r10", m->arm_r10);
+        put_reg("fp", m->arm_fp);
+        put_reg("ip", m->arm_ip);
+        put_reg("cpsr", m->arm_cpsr);
     }
 
     put("       module text at ");
@@ -105,6 +118,7 @@ static void on_fault(int sig, siginfo_t *si, void *ucontext)
 extern "C" void crash_report_init(so_module *mod, const char *soname)
 {
     if (mod) {
+        g_module_base = mod->base;
         g_text_base = mod->text_base;
         g_text_size = mod->text_size;
     }

@@ -43,6 +43,7 @@
 #include "platform.h"
 #include "io_util.h"
 #include "so_util.h"
+#include "crash.h"
 
 namespace fs = std::filesystem;
 
@@ -399,6 +400,7 @@ load_module_success:
         return NULL;
       }
 
+      if (!mod->soname) mod->soname = strdup(current.c_str());
       if (!ret)
         ret = mod;
       
@@ -427,6 +429,7 @@ load_module_success:
         continue;
 
       printf("Linking %s...\n", mod->soname);
+      crash_report_init(mod, mod->soname);
       so_relocate_all(mod);
       so_static_overrides(mod);
       so_flush_caches(mod, 1);
@@ -779,6 +782,7 @@ void so_initialize(so_module *mod) {
     if (mod->init_array[i]) {
       fprintf(stderr, "PES: init[%d] offset=%#lx\n", i, (unsigned long)((uintptr_t)mod->init_array[i] - mod->base));
       mod->init_array[i]();
+      fprintf(stderr, "PES: init[%d] returned\n", i);
     }
   }
 }
